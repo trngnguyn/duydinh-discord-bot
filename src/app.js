@@ -81,6 +81,7 @@ function createApplication() {
     eventService,
     attendanceService,
     discordMessageService,
+    embedBuilder,
     sheetSyncService
   });
   interactionAdapter.attach();

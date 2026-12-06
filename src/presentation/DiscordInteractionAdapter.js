@@ -8,9 +8,8 @@ const {
   MessageFlags,
   Events
 } = require("discord.js");
-const { BUTTON_STATUSES } = require("./builders/AttendanceEmbedBuilder");
+const { AttendanceEmbedBuilder, BUTTON_STATUSES } = require("./builders/AttendanceEmbedBuilder");
 const { AFFILIATIONS, affiliationName, affiliationOf } = require("../domain/constants/affiliation");
-const { ATTENDANCE_STATUS } = require("../domain/constants/attendanceStatus");
 const { ApplicationError } = require("../domain/errors/ApplicationError");
 
 class DiscordInteractionAdapter {
@@ -24,12 +23,15 @@ class DiscordInteractionAdapter {
     eventService,
     attendanceService,
     discordMessageService,
+    embedBuilder = null,
     sheetSyncService = { async sync() { return false; } }
   }) {
     Object.assign(this, {
       client, configRepository,
       classRegistry, permissionService, registrationService, eventService,
-      attendanceService, discordMessageService, sheetSyncService
+      attendanceService, discordMessageService,
+      embedBuilder: embedBuilder || new AttendanceEmbedBuilder({ classRegistry }),
+      sheetSyncService
     });
   }
 
@@ -82,7 +84,9 @@ class DiscordInteractionAdapter {
 
   /** Limits name suggestions to the events a command is allowed to target. */
   eventsForAutocomplete(commandName, events) {
-    if (commandName === "event-close") return events.filter(event => event.status === "OPEN");
+    if (commandName === "event-close" || commandName === "event-edit") {
+      return events.filter(event => event.status === "OPEN");
+    }
     if (commandName === "event-votes") return events.filter(event => event.status === "CLOSED");
     return events;
   }
@@ -95,11 +99,11 @@ class DiscordInteractionAdapter {
         return interaction.reply({
           content: [
             "**Hướng dẫn:**",
-            "`/register` mở một form để đăng ký hoặc cập nhật tên, phái, và Cửu Vĩ Thần Cung hoặc Khách Scrim.",
+            "`/register` mở một form để đăng ký hoặc cập nhật tên, phái, và Revenant hoặc Khách Scrim.",
             "`/event-create` tạo sự kiện ở kênh đang gọi lệnh. Có thể mở nhiều sự kiện cùng lúc (quản trị viên).",
-            "`/event-edit`, `/event-close` và `/event-delete` cần nhập đúng tên sự kiện. `/event-close` chỉ đóng sự kiện đang mở.",
+            "`/event-edit` và `/event-close` chỉ áp dụng cho sự kiện đang mở; `/event-delete` cần nhập đúng tên sự kiện.",
             "`/event-votes` xem phiếu của một sự kiện đã đóng.",
-            "Hồ sơ chỉ cần tạo một lần. Trên bảng sự kiện, chọn Có mặt, Đến muộn hoặc Vắng mặt để điểm danh. Nút **Đăng ký tham gia** dùng khi chưa muốn chọn trạng thái.",
+            "Hồ sơ chỉ cần tạo một lần. Trên bảng sự kiện, chọn Có mặt, Đến muộn hoặc Vắng mặt để điểm danh.",
             "`/member-info` xem hồ sơ của bạn; quản trị viên có thể xem thành viên khác.",
             "`/setup` cấu hình role/kênh riêng của server và `/refresh` khôi phục bảng (quản trị viên)."
           ].join("\n"),
@@ -348,19 +352,46 @@ class DiscordInteractionAdapter {
   }
 
   async setup(interaction) {
-    const role = interaction.options.getRole("role", true);
-    const channel = interaction.options.getChannel("channel") || interaction.channel;
+    const mode = interaction.options.getString("mode") || "replace";
+    const selectedRoles = ["role", "role_2", "role_3", "role_4", "role_5"]
+      .map(name => interaction.options.getRole(name))
+      .filter(Boolean)
+      .map(role => role.id);
+    const previous = this.configRepository.get(interaction.guildId);
+    const previousRoles = this.permissionService?.participantRoleIds?.(previous)
+      ?? (previous?.roleIds || (previous?.roleId ? [previous.roleId] : []));
+
+    let roleIds;
+    if (mode === "add") {
+      roleIds = [...new Set([...previousRoles, ...selectedRoles])];
+    } else if (mode === "remove") {
+      const toRemove = new Set(selectedRoles);
+      roleIds = previousRoles.filter(id => !toRemove.has(id));
+      if (roleIds.length === 0) {
+        throw new ApplicationError("Phải giữ lại ít nhất một role thành viên được phép điểm danh.", "INVALID_ROLE_CONFIG");
+      }
+    } else {
+      roleIds = [...new Set(selectedRoles)];
+    }
+
+    const explicitChannel = interaction.options.getChannel("channel");
+    const channelId = explicitChannel?.id
+      || ((mode === "add" || mode === "remove") && previous?.channelId ? previous.channelId : interaction.channel.id);
     const adminRole = interaction.options.getRole("admin_role");
-    this.configRepository.save(interaction.guildId, {
-      roleId: role.id,
-      channelId: channel.id,
+    const saved = this.configRepository.save(interaction.guildId, {
+      roleIds,
+      channelId,
       adminRoleId: adminRole?.id
     });
     await this.registrationService.refreshClassRoster(interaction.guildId);
     const synced = await this.syncOpenBoards(interaction.guildId);
     const suffix = synced ? "" : " Bảng điểm danh chưa cập nhật; dùng /refresh để thử lại.";
-    const adminRoleMessage = adminRole ? ` Role quản trị: <@&${adminRole.id}>.` : "";
-    return interaction.editReply(`Đã lưu cấu hình riêng cho server. Role thành viên: <@&${role.id}>. Kênh bảng: <#${channel.id}>.${adminRoleMessage}${suffix}`);
+    const roleMentions = saved.roleIds.map(id => `<@&${id}>`).join(", ");
+    const adminRoleMessage = saved.adminRoleId ? ` Role quản trị: <@&${saved.adminRoleId}>.` : "";
+    return interaction.editReply({
+      content: `Đã lưu cấu hình riêng cho server. Role thành viên (${saved.roleIds.length}): ${roleMentions}. Kênh bảng: <#${saved.channelId}>.${adminRoleMessage}${suffix}`,
+      allowedMentions: { parse: [] }
+    });
   }
 
   async createEvent(interaction, guildConfig) {
@@ -412,47 +443,19 @@ class DiscordInteractionAdapter {
   }
 
   async showClosedVotes(interaction) {
-    const { event, records } = await this.attendanceService.listClosedByName(
+    const { event, members, records } = await this.attendanceService.listClosedByName(
       interaction.guildId,
       interaction.options.getString("name", true)
     );
-    const chunks = this.voteReportChunks(event, records);
-    await interaction.editReply(chunks[0]);
-    for (const chunk of chunks.slice(1)) {
-      await interaction.followUp({ content: chunk, flags: MessageFlags.Ephemeral });
-    }
-  }
-
-  voteReportChunks(event, records) {
-    const lines = [
-      `**${event.name}** · ${event.scheduledAt || "Không rõ giờ"}`,
-      "Sự kiện đã đóng."
-    ];
-    for (const status of [
-      ATTENDANCE_STATUS.PRESENT,
-      ATTENDANCE_STATUS.LATE,
-      ATTENDANCE_STATUS.ABSENT,
-      ATTENDANCE_STATUS.PENDING
-    ]) {
-      const names = records
-        .filter(record => record.status === status)
-        .map(record => record.characterName || record.discordUsername || "Không rõ tên")
-        .sort((left, right) => left.localeCompare(right, "vi"));
-      lines.push(`**${status}** (${names.length}): ${names.length ? names.join(", ") : "—"}`);
-    }
-    const chunks = [];
-    let current = "";
-    for (const line of lines) {
-      const next = current ? `${current}\n${line}` : line;
-      if (next.length > 1900 && current) {
-        chunks.push(current);
-        current = line;
-      } else {
-        current = next;
-      }
-    }
-    if (current) chunks.push(current);
-    return chunks;
+    const payload = this.embedBuilder.build({
+      event,
+      members: members || [],
+      attendanceRecords: records
+    });
+    return interaction.editReply({
+      embeds: payload.embeds,
+      allowedMentions: { parse: [] }
+    });
   }
 
   async deleteEvent(interaction) {

@@ -29,7 +29,7 @@ function validateClassName(value, classRegistry) {
 /** Confirms the player chose the guild or a scrim guest. */
 function validateAffiliation(value) {
   if (!AFFILIATIONS.some(item => item.code === value)) {
-    throw new ApplicationError("Hãy chọn Cửu Vĩ Thần Cung hoặc Khách Scrim.", "INVALID_AFFILIATION");
+    throw new ApplicationError("Hãy chọn Revenant hoặc Khách Scrim.", "INVALID_AFFILIATION");
   }
   return value;
 }

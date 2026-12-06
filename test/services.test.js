@@ -118,6 +118,12 @@ test("recognizes Discord Manage Guild and Administrator permission bitfields", (
   const roleAdmin = { roles: { cache: { has: roleId => roleId === "guild-a-admins" } } };
   assert.equal(permissions.isAdmin(roleAdmin, { adminRoleId: "guild-a-admins" }), true);
   assert.equal(permissions.isAdmin(roleAdmin, { adminRoleId: "guild-b-admins" }), false);
+  const memberWithSecondRole = { roles: { cache: { has: roleId => roleId === "scrim-guests" } } };
+  assert.doesNotThrow(() => permissions.assertParticipant(memberWithSecondRole, { roleIds: ["players", "scrim-guests"] }));
+  assert.throws(
+    () => permissions.assertParticipant(memberWithSecondRole, { roleIds: ["players", "other"] }),
+    error => error.code === "FORBIDDEN"
+  );
 });
 
 test("creates several open events and edits, closes, or deletes by exact name", async () => {
@@ -138,9 +144,18 @@ test("creates several open events and edits, closes, or deletes by exact name", 
     name: "Raid", scheduledAt: "22:00", dkp: "", channelId: "channel"
   }), error => error.code === "DUPLICATE_EVENT_NAME");
   const edited = await h.eventService.edit({
-    guildId: "guild", guildConfig, member: h.admin, name: "Raid", changes: { dkp: "20" }
+    guildId: "guild", guildConfig, member: h.admin, name: "Raid",
+    changes: { name: undefined, scheduledAt: undefined, dkp: "20" }
   });
+  assert.equal(edited.name, "Raid");
+  assert.equal(edited.scheduledAt, "20:00 2026-10-20");
   assert.equal(edited.dkp, "20");
+  const editedTime = await h.eventService.edit({
+    guildId: "guild", guildConfig, member: h.admin, name: "Raid",
+    changes: { name: undefined, scheduledAt: "20:30 2026-10-20", dkp: undefined }
+  });
+  assert.equal(editedTime.scheduledAt, "20:30 2026-10-20");
+  assert.equal(editedTime.dkp, "20");
   await assert.rejects(h.eventService.close({
     guildId: "guild", guildConfig, member: h.admin, name: "Sai tên"
   }), error => error.code === "EVENT_NOT_FOUND");
@@ -148,6 +163,9 @@ test("creates several open events and edits, closes, or deletes by exact name", 
     guildId: "guild", guildConfig, member: h.admin, name: "Raid"
   });
   assert.equal(closed.status, "CLOSED");
+  await assert.rejects(h.eventService.edit({
+    guildId: "guild", guildConfig, member: h.admin, name: "Raid", changes: { dkp: "30" }
+  }), error => error.code === "EVENT_CLOSED");
   await assert.rejects(h.eventService.close({
     guildId: "guild", guildConfig, member: h.admin, name: "Raid"
   }), error => error.code === "EVENT_NOT_OPEN");
@@ -287,13 +305,13 @@ test("JSON repositories persist records and isolate data by guild", async t => {
   ]);
 });
 
-test("guild configuration persists roles and channels independently", async t => {
+test("guild configuration persists multiple roles, legacy configs, and channels independently", async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "discord-config-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const filePath = path.join(directory, "configs.json");
   const configRepository = new JsonGuildConfigRepository(filePath);
   configRepository.save("guild-a", {
-    roleId: "players-a", adminRoleId: "admins-a", channelId: "channel-a"
+    roleIds: ["players-a", "scrim-a"], adminRoleId: "admins-a", channelId: "channel-a"
   });
   configRepository.save("guild-b", {
     roleId: "players-b", adminRoleId: "admins-b", channelId: "channel-b"
@@ -301,11 +319,71 @@ test("guild configuration persists roles and channels independently", async t =>
 
   const restartedRepository = new JsonGuildConfigRepository(filePath);
   assert.deepEqual(restartedRepository.get("guild-a"), {
-    roleId: "players-a", adminRoleId: "admins-a", channelId: "channel-a"
+    roleId: "players-a", roleIds: ["players-a", "scrim-a"], adminRoleId: "admins-a", channelId: "channel-a"
   });
   assert.deepEqual(restartedRepository.get("guild-b"), {
-    roleId: "players-b", adminRoleId: "admins-b", channelId: "channel-b"
+    roleId: "players-b", roleIds: ["players-b"], adminRoleId: "admins-b", channelId: "channel-b"
   });
+});
+
+test("setup command supports replacing, adding, and removing multiple participant roles", async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "discord-setup-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const configRepository = new JsonGuildConfigRepository(path.join(directory, "configs.json"));
+  const h = createHarness();
+  const adapter = new DiscordInteractionAdapter({
+    client: { on() {} },
+    configRepository,
+    classRegistry: h.classRegistry,
+    permissionService: h.permissionService,
+    registrationService: { async refreshClassRoster() { return 0; } },
+    eventService: { async listOpen() { return []; } },
+    attendanceService: h.attendanceService,
+    discordMessageService: {}
+  });
+
+  const guildManager = { ...h.admin, permissions: { has: perm => perm === "ManageGuild" } };
+
+  const runSetup = async ({ roles = {}, mode = null, channel = null, adminRole = null }) => {
+    let reply = null;
+    await adapter.handle({
+      inGuild: () => true,
+      isAutocomplete: () => false,
+      isChatInputCommand: () => true,
+      commandName: "setup",
+      guildId: "guild",
+      channel: { id: "default-channel" },
+      member: guildManager,
+      options: {
+        getRole: name => (roles[name] ? { id: roles[name] } : (name === "admin_role" && adminRole ? { id: adminRole } : null)),
+        getString: name => (name === "mode" ? mode : null),
+        getChannel: name => (name === "channel" && channel ? { id: channel } : null)
+      },
+      async deferReply() {},
+      async editReply(payload) { reply = payload; }
+    });
+    return reply;
+  };
+
+  const firstReply = await runSetup({
+    roles: { role: "role-1", role_2: "role-2" },
+    channel: "board-channel",
+    adminRole: "admins"
+  });
+  assert.deepEqual(configRepository.get("guild").roleIds, ["role-1", "role-2"]);
+  assert.match(firstReply.content, /Role thành viên \(2\): <@&role-1>, <@&role-2>/);
+
+  await runSetup({ roles: { role: "role-3", role_2: "role-1" }, mode: "add" });
+  assert.deepEqual(configRepository.get("guild").roleIds, ["role-1", "role-2", "role-3"]);
+  assert.equal(configRepository.get("guild").channelId, "board-channel");
+
+  await runSetup({ roles: { role: "role-2" }, mode: "remove" });
+  assert.deepEqual(configRepository.get("guild").roleIds, ["role-1", "role-3"]);
+
+  await assert.rejects(
+    runSetup({ roles: { role: "role-1", role_2: "role-3" }, mode: "remove" }),
+    error => error.code === "INVALID_ROLE_CONFIG"
+  );
 });
 
 test("event name autocomplete suggests events that contain the typed text", async () => {
@@ -342,6 +420,17 @@ test("event name autocomplete suggests events that contain the typed text", asyn
     inGuild: () => true,
     isAutocomplete: () => true,
     commandName: "event-close",
+    guildId: "guild",
+    options: { getFocused: () => ({ name: "name", value: "" }) },
+    async respond(payload) { choices = payload; }
+  });
+  assert.deepEqual(choices.map(choice => choice.value), ["Scrim 29/10", "Raid"]);
+
+  choices = null;
+  await adapter.handle({
+    inGuild: () => true,
+    isAutocomplete: () => true,
+    commandName: "event-edit",
     guildId: "guild",
     options: { getFocused: () => ({ name: "name", value: "" }) },
     async respond(payload) { choices = payload; }
@@ -423,7 +512,7 @@ test("attendance board includes each class, attendance controls and registration
   });
   assert.equal(payload.embeds[0].data.fields.length, classRegistry.list().length);
   assert.match(payload.embeds[0].data.description, /Đăng ký sự kiện:\*\* 1 \/ 2/u);
-  assert.match(payload.embeds[0].data.description, /Cửu Vĩ Thần Cung:\*\* 1 · \*\*Khách Scrim:\*\* 0/u);
+  assert.match(payload.embeds[0].data.description, /Revenant:\*\* 1 · \*\*Khách Scrim:\*\* 0/u);
   assert.match(payload.embeds[0].data.description, /Chưa đăng ký sự kiện:\*\* 1/u);
   const classField = payload.embeds[0].data.fields.find(field => String(field.name).includes("Thiết Y"));
   assert.match(classField.value, /Nhân vật/u);
@@ -432,8 +521,8 @@ test("attendance board includes each class, attendance controls and registration
   assert.match(payload.embeds[1].data.description, /Chưa đăng ký: 1/u);
   assert.equal(payload.components.length, 2);
   assert.equal(payload.components[0].components.length, 3);
-  assert.equal(payload.components[1].components[0].data.custom_id, `event:join:${payload.embeds[0].data.footer.text.split("EventID ")[1]}`);
-  assert.equal(payload.components[1].components[1].data.custom_id, "registration:start");
+  assert.equal(payload.components[1].components.length, 1);
+  assert.equal(payload.components[1].components[0].data.custom_id, "registration:start");
 });
 
 test("attendance board lists every registered member in a class", () => {
@@ -496,4 +585,56 @@ test("Discord message service recovers a persisted event board without sending a
   assert.equal(sent, false);
   assert.equal(savedMessageId, "existing-message");
   await assert.rejects(service.syncEvent("another-guild", eventId), error => error.code === "GUILD_MISMATCH");
+});
+
+test("event-votes returns a complete vote board embed payload for a closed event", async () => {
+  const h = createHarness();
+  const guildConfig = { roleId: "players", adminRoleId: "admins" };
+  await h.registrationService.register({
+    guildId: "guild", guildConfig, member: h.member,
+    characterName: "An", className: "Toái Mộng", affiliation: "guild"
+  });
+  const event = await h.eventService.create({
+    guildId: "guild", guildConfig, member: h.admin,
+    name: "Bang chiến", scheduledAt: "20:00", dkp: "15", channelId: "channel"
+  });
+  await h.attendanceService.mark({
+    guildId: "guild", guildConfig, member: h.member,
+    eventId: event.eventId, status: ATTENDANCE_STATUS.PRESENT
+  });
+  await h.eventService.close({
+    guildId: "guild", guildConfig, member: h.admin, name: "Bang chiến"
+  });
+
+  const adapter = new DiscordInteractionAdapter({
+    client: { on() {} },
+    configRepository: { get: () => guildConfig },
+    classRegistry: h.classRegistry,
+    permissionService: h.permissionService,
+    registrationService: h.registrationService,
+    eventService: h.eventService,
+    attendanceService: h.attendanceService,
+    discordMessageService: {}
+  });
+
+  let replyPayload = null;
+  await adapter.handle({
+    inGuild: () => true,
+    isAutocomplete: () => false,
+    isChatInputCommand: () => true,
+    commandName: "event-votes",
+    guildId: "guild",
+    member: h.admin,
+    options: { getString: name => (name === "name" ? "Bang chiến" : null) },
+    async deferReply() {},
+    async editReply(payload) { replyPayload = payload; }
+  });
+
+  assert.equal(replyPayload.embeds.length, 2);
+  assert.equal(replyPayload.embeds[0].data.title, "Bang chiến");
+  assert.match(replyPayload.embeds[0].data.description, /Revenant:\*\* 1 · \*\*Khách Scrim:\*\* 0/u);
+  assert.match(replyPayload.embeds[0].data.description, /Trạng thái sự kiện:\*\* ĐÃ ĐÓNG/u);
+  const classField = replyPayload.embeds[0].data.fields.find(field => String(field.name).includes("Toái Mộng"));
+  assert.match(classField.value, /✅ An/u);
+  assert.match(replyPayload.embeds[1].data.description, /✅ Có mặt: 1/u);
 });

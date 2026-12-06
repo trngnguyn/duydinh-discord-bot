@@ -23,11 +23,19 @@ class PermissionService {
     }
   }
 
-  /** Allows admins or participants with the guild's configured participant role. */
+  /** Returns all configured participant role IDs for a guild (supporting legacy roleId). */
+  participantRoleIds(guildConfig) {
+    const list = [];
+    if (Array.isArray(guildConfig?.roleIds)) list.push(...guildConfig.roleIds);
+    if (guildConfig?.roleId) list.push(guildConfig.roleId);
+    return [...new Set(list.map(id => String(id || "").trim()).filter(Boolean))];
+  }
+
+  /** Allows admins or participants with any of the guild's configured participant roles. */
   assertParticipant(member, guildConfig) {
     if (this.isAdmin(member, guildConfig)) return;
-    const roleId = guildConfig?.roleId;
-    if (!roleId || !this.hasRole(member, roleId)) {
+    const roleIds = this.participantRoleIds(guildConfig);
+    if (roleIds.length === 0 || !roleIds.some(roleId => this.hasRole(member, roleId))) {
       throw new ApplicationError("Bạn chưa có role được phép đăng ký và điểm danh.", "FORBIDDEN");
     }
   }

@@ -5,7 +5,7 @@ const {
   EmbedBuilder
 } = require("discord.js");
 const { ATTENDANCE_STATUS, ATTENDANCE_STATUS_ICONS } = require("../../domain/constants/attendanceStatus");
-const { affiliationOf } = require("../../domain/constants/affiliation");
+const { affiliationName, affiliationOf } = require("../../domain/constants/affiliation");
 
 const BUTTON_STATUSES = Object.freeze([
   { code: "present", label: "Có mặt", emoji: "✅", style: ButtonStyle.Success, status: ATTENDANCE_STATUS.PRESENT },
@@ -58,7 +58,7 @@ class AttendanceEmbedBuilder {
         `**Thời gian:** ${this.safeText(event.scheduledAt, 100)}`,
         `**DKP / Ghi chú:** ${this.safeText(event.dkp || "—", 100)}`,
         `**Đăng ký sự kiện:** ${registeredMembers.length} / ${members.length} người`,
-        `**Cửu Vĩ Thần Cung:** ${registeredMembers.filter(member => this.affiliationCode(member, records) === "guild").length} · **Khách Scrim:** ${registeredMembers.filter(member => this.affiliationCode(member, records) === "guest").length}`,
+        `**${affiliationName("guild")}:** ${registeredMembers.filter(member => this.affiliationCode(member, records) === "guild").length} · **Khách Scrim:** ${registeredMembers.filter(member => this.affiliationCode(member, records) === "guest").length}`,
         `**Chưa đăng ký sự kiện:** ${unregisteredCount} người`,
         `**Trạng thái sự kiện:** ${event.status === "OPEN" ? "ĐANG MỞ" : "ĐÃ ĐÓNG"}`
       ].join("\n"))
@@ -120,12 +120,6 @@ class AttendanceEmbedBuilder {
           )
         ),
         new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId(`event:join:${event.eventId}`)
-            .setLabel("Đăng ký tham gia")
-            .setEmoji("📋")
-            .setStyle(ButtonStyle.Success)
-            .setDisabled(event.status !== "OPEN"),
           new ButtonBuilder()
             .setCustomId("registration:start")
             .setLabel("Nhân vật")

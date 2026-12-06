@@ -100,15 +100,18 @@ class AttendanceService {
     return (await this.attendanceRepository.list(guildId)).filter(record => record.eventId === eventId);
   }
 
-  /** Returns the saved votes for one closed event, found by its exact name. */
+  /** Returns the saved votes and guild members for one closed event, found by its exact name. */
   async listClosedByName(guildId, name) {
     const events = await this.eventRepository.list(guildId);
     const event = events[this.indexByName(events, name)];
     if (event.status !== "CLOSED") {
       throw new ApplicationError("Chỉ xem được phiếu của sự kiện đã đóng.", "EVENT_NOT_CLOSED");
     }
-    const records = await this.listForEvent(guildId, event.eventId);
-    return { event, records };
+    const [records, members] = await Promise.all([
+      this.listForEvent(guildId, event.eventId),
+      this.memberRepository.list(guildId)
+    ]);
+    return { event, members, records };
   }
 
   /** Finds exactly one event with this name. */

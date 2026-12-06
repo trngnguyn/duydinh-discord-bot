@@ -1,5 +1,5 @@
 const AFFILIATIONS = Object.freeze([
-  Object.freeze({ code: "guild", name: "Cửu Vĩ Thần Cung" }),
+  Object.freeze({ code: "guild", name: "Revenant" }),
   Object.freeze({ code: "guest", name: "Khách Scrim" })
 ]);
 

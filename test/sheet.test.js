@@ -33,7 +33,7 @@ test("attendance sheet counts votes and keeps players who have not voted", () =>
   assert.equal(tables.detail[1][7], "Có mặt");
   assert.equal(tables.detail[2][0], "Scrim");
   assert.equal(tables.detail[3][0], "Scrim");
-  assert.deepEqual(tables.summary[1].slice(0, 4), ["An", "Toái Mộng", "Cửu Vĩ Thần Cung", "an"]);
+  assert.deepEqual(tables.summary[1].slice(0, 4), ["An", "Toái Mộng", "Revenant", "an"]);
   assert.deepEqual(tables.summary[1].slice(4), [1, 1, 0, 0, 2]);
   assert.deepEqual(tables.summary[2].slice(4), [0, 0, 0, 1, 0]);
 });

@@ -51,15 +51,21 @@ class EventService {
   /** Applies provided event fields while the named event remains open. */
   async edit({ guildId, guildConfig, member, name, changes }) {
     this.permissionService.assertAdmin(member, guildConfig);
-    const hasChange = ["name", "scheduledAt", "dkp"].some(key => changes[key] !== undefined);
-    if (!hasChange) throw new ApplicationError("Cần cung cấp ít nhất một thông tin cần sửa.", "EMPTY_EVENT_UPDATE");
+    const definedChanges = Object.fromEntries(
+      Object.entries(changes || {}).filter(
+        ([key, value]) => ["name", "scheduledAt", "dkp"].includes(key) && value !== undefined
+      )
+    );
+    if (Object.keys(definedChanges).length === 0) {
+      throw new ApplicationError("Cần cung cấp ít nhất một thông tin cần sửa.", "EMPTY_EVENT_UPDATE");
+    }
     return this.writeQueue.run(guildId, async () => {
       const events = await this.eventRepository.list(guildId);
       const index = this.indexByName(events, name);
       if (events[index].status !== "OPEN") throw new ApplicationError("Không thể sửa sự kiện đã đóng.", "EVENT_CLOSED");
       const updated = new GuildEvent({
         ...events[index],
-        ...validateEventInput({ ...events[index], ...changes })
+        ...validateEventInput({ ...events[index], ...definedChanges })
       });
       if (events.some(event => event.eventId !== updated.eventId && event.name === updated.name)) {
         throw new ApplicationError("Đã có sự kiện cùng tên. Hãy đặt tên khác.", "DUPLICATE_EVENT_NAME");
