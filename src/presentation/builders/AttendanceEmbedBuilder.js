@@ -49,7 +49,12 @@ class AttendanceEmbedBuilder {
     ]);
     const currentRecords = attendanceRecords.filter(record => validStatuses.has(record.status));
     const records = new Map(currentRecords.map(record => [record.userId, record]));
+    const memberIds = new Set(members.map(member => member.userId));
     const registeredMembers = members.filter(member => records.has(member.userId));
+    const proxyEntries = currentRecords
+      .filter(record => record.isProxy || !memberIds.has(record.userId))
+      .map(record => ({ ...record, isProxy: true }));
+    const participants = [...registeredMembers, ...proxyEntries];
     const unregisteredCount = Math.max(0, members.length - registeredMembers.length);
     const embed = new EmbedBuilder()
       .setColor(event.status === "OPEN" ? 0x5865F2 : 0x747F8D)
@@ -57,21 +62,23 @@ class AttendanceEmbedBuilder {
       .setDescription([
         `**Thời gian:** ${this.safeText(event.scheduledAt, 100)}`,
         `**DKP / Ghi chú:** ${this.safeText(event.dkp || "—", 100)}`,
-        `**Đăng ký sự kiện:** ${registeredMembers.length} / ${members.length} người`,
-        `**${affiliationName("guild")}:** ${registeredMembers.filter(member => this.affiliationCode(member, records) === "guild").length} · **Khách Scrim:** ${registeredMembers.filter(member => this.affiliationCode(member, records) === "guest").length}`,
+        `**Đăng ký sự kiện:** ${registeredMembers.length} / ${members.length} người${proxyEntries.length ? ` (+${proxyEntries.length} vote phụ)` : ""}`,
+        `🛡️ **${affiliationName("guild")}:** ${participants.filter(member => this.affiliationCode(member, records) === "guild").length} · **Khách Scrim:** ${participants.filter(member => this.affiliationCode(member, records) === "guest").length}`,
         `**Chưa đăng ký sự kiện:** ${unregisteredCount} người`,
         `**Trạng thái sự kiện:** ${event.status === "OPEN" ? "ĐANG MỞ" : "ĐÃ ĐÓNG"}`
       ].join("\n"))
       .setTimestamp(new Date());
 
     for (const classInfo of this.classRegistry.list()) {
-      const roster = registeredMembers
+      const roster = participants
         .filter(member => member.className === classInfo.name)
         .sort((a, b) => a.characterName.localeCompare(b.characterName, "vi"));
       const lines = roster.map(member => {
         const status = records.get(member.userId)?.status || ATTENDANCE_STATUS.PENDING;
-        const guest = this.affiliationCode(member, records) === "guest" ? " · Khách" : "";
-        return `${ATTENDANCE_STATUS_ICONS[status] || ATTENDANCE_STATUS_ICONS[ATTENDANCE_STATUS.PENDING]} ${this.safeText(member.characterName, 80)}${guest}`;
+        const isGuest = this.affiliationCode(member, records) === "guest";
+        const affiliationIcon = isGuest ? "" : "🛡️ ";
+        const guest = isGuest ? " · Khách" : "";
+        return `${ATTENDANCE_STATUS_ICONS[status] || ATTENDANCE_STATUS_ICONS[ATTENDANCE_STATUS.PENDING]} ${affiliationIcon}${this.safeText(member.characterName, 80)}${guest}`;
       });
       const chunks = chunkLines(lines);
       if (!chunks.length) {
@@ -93,18 +100,18 @@ class AttendanceEmbedBuilder {
     }
 
     const totals = Object.values(ATTENDANCE_STATUS).map(status => {
-      const count = registeredMembers.filter(member => records.get(member.userId)?.status === status).length;
+      const count = participants.filter(member => records.get(member.userId)?.status === status).length;
       return `${ATTENDANCE_STATUS_ICONS[status]} ${status}: ${count}`;
     });
     embed.setFooter({ text: `${totals.join(" · ")} · EventID ${event.eventId}`.slice(0, 2048) });
 
     const counts = Object.fromEntries(BUTTON_STATUSES.map(({ status }) => [
       status,
-      registeredMembers.filter(member => records.get(member.userId)?.status === status).length
+      participants.filter(member => records.get(member.userId)?.status === status).length
     ]));
     const summary = new EmbedBuilder()
       .setColor(0x2B2D31)
-      .setDescription(`${BUTTON_STATUSES.map(({ status, label }) => `${ATTENDANCE_STATUS_ICONS[status]} ${label}: ${counts[status]}`).join(" · ")} · ${ATTENDANCE_STATUS_ICONS[ATTENDANCE_STATUS.PENDING]} Chưa xác nhận: ${registeredMembers.filter(member => records.get(member.userId)?.status === ATTENDANCE_STATUS.PENDING).length} · Chưa đăng ký: ${unregisteredCount}`);
+      .setDescription(`${BUTTON_STATUSES.map(({ status, label }) => `${ATTENDANCE_STATUS_ICONS[status]} ${label}: ${counts[status]}`).join(" · ")} · ${ATTENDANCE_STATUS_ICONS[ATTENDANCE_STATUS.PENDING]} Chưa xác nhận: ${participants.filter(member => records.get(member.userId)?.status === ATTENDANCE_STATUS.PENDING).length} · Chưa đăng ký: ${unregisteredCount}`);
 
     return {
       embeds: [embed, summary],
@@ -124,7 +131,19 @@ class AttendanceEmbedBuilder {
             .setCustomId("registration:start")
             .setLabel("Nhân vật")
             .setEmoji("📝")
+            .setStyle(ButtonStyle.Secondary),
+          new ButtonBuilder()
+            .setCustomId(`proxy:start:${event.eventId}`)
+            .setLabel("Vote Phụ")
+            .setEmoji("➕")
+            .setStyle(ButtonStyle.Primary)
+            .setDisabled(event.status !== "OPEN"),
+          new ButtonBuilder()
+            .setCustomId(`proxy:remove:${event.eventId}`)
+            .setLabel("Xóa Vote Phụ")
+            .setEmoji("🗑️")
             .setStyle(ButtonStyle.Secondary)
+            .setDisabled(event.status !== "OPEN")
         )
       ]
     };

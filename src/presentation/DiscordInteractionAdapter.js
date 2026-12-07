@@ -1,4 +1,5 @@
 const {
+  ActionRowBuilder,
   LabelBuilder,
   ModalBuilder,
   StringSelectMenuBuilder,
@@ -103,7 +104,7 @@ class DiscordInteractionAdapter {
             "`/event-create` tạo sự kiện ở kênh đang gọi lệnh. Có thể mở nhiều sự kiện cùng lúc (quản trị viên).",
             "`/event-edit` và `/event-close` chỉ áp dụng cho sự kiện đang mở; `/event-delete` cần nhập đúng tên sự kiện.",
             "`/event-votes` xem phiếu của một sự kiện đã đóng.",
-            "Hồ sơ chỉ cần tạo một lần. Trên bảng sự kiện, chọn Có mặt, Đến muộn hoặc Vắng mặt để điểm danh.",
+            "Hồ sơ chỉ cần tạo một lần. Trên bảng sự kiện, chọn Có mặt, Đến muộn hoặc Vắng mặt để điểm danh; dùng **Vote Phụ** / **Xóa Vote Phụ** để điểm danh hộ người khác.",
             "`/member-info` xem hồ sơ của bạn; quản trị viên có thể xem thành viên khác.",
             "`/setup` cấu hình role/kênh riêng của server và `/refresh` khôi phục bảng (quản trị viên)."
           ].join("\n"),
@@ -214,6 +215,78 @@ class DiscordInteractionAdapter {
       );
   }
 
+  createProxyModal(eventId) {
+    const characterName = new TextInputBuilder()
+      .setCustomId("character_name")
+      .setStyle(TextInputStyle.Short)
+      .setMinLength(1)
+      .setMaxLength(32)
+      .setRequired(true)
+      .setPlaceholder("Ví dụ: TenNhanVat");
+
+    const classSelect = new StringSelectMenuBuilder()
+      .setCustomId("class_name")
+      .setPlaceholder("Chọn một phái")
+      .setMinValues(1)
+      .setMaxValues(1)
+      .setRequired(true)
+      .addOptions(this.classRegistry.list().map(({ name, emoji }) => ({
+        label: name,
+        value: name,
+        emoji
+      })));
+
+    const affiliationSelect = new StringSelectMenuBuilder()
+      .setCustomId("affiliation")
+      .setPlaceholder("Chọn Revenant hoặc Khách Scrim")
+      .setMinValues(1)
+      .setMaxValues(1)
+      .setRequired(true)
+      .addOptions(AFFILIATIONS.map(item => ({
+        label: item.name,
+        value: item.code,
+        description: item.code === "guild" ? "Người trong bang" : "Khách tham gia scrim"
+      })));
+
+    const statusSelect = new StringSelectMenuBuilder()
+      .setCustomId("status")
+      .setPlaceholder("Chọn trạng thái điểm danh")
+      .setMinValues(1)
+      .setMaxValues(1)
+      .setRequired(true)
+      .addOptions(BUTTON_STATUSES.map((item, index) => ({
+        label: item.label,
+        value: item.status,
+        emoji: item.emoji,
+        default: index === 0
+      })));
+
+    return new ModalBuilder()
+      .setCustomId(`proxy:submit:${eventId}`)
+      .setTitle("Vote phụ cho người khác")
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent("Điền tên nhân vật, chọn phái, thuộc bang hay khách scrim và trạng thái điểm danh.")
+      )
+      .addLabelComponents(
+        new LabelBuilder()
+          .setLabel("Tên nhân vật")
+          .setDescription("Tên hiện trên bảng điểm danh, tối đa 32 ký tự.")
+          .setTextInputComponent(characterName),
+        new LabelBuilder()
+          .setLabel("Phái")
+          .setDescription("Chọn đúng một phái.")
+          .setStringSelectMenuComponent(classSelect),
+        new LabelBuilder()
+          .setLabel("Bạn là")
+          .setDescription("Người trong bang hoặc khách scrim.")
+          .setStringSelectMenuComponent(affiliationSelect),
+        new LabelBuilder()
+          .setLabel("Trạng thái")
+          .setDescription("Chọn trạng thái điểm danh cho sự kiện này.")
+          .setStringSelectMenuComponent(statusSelect)
+      );
+  }
+
   parseRegistrationCustomId(customId) {
     if (customId === "registration:profile") return { action: "profile" };
     const joinMatch = /^registration:join:([0-9a-f-]{36})$/iu.exec(customId);
@@ -224,6 +297,35 @@ class DiscordInteractionAdapter {
   }
 
   async handleModal(interaction) {
+    const proxyMatch = /^proxy:submit:([0-9a-f-]{36})$/iu.exec(interaction.customId);
+    if (proxyMatch) {
+      const guildConfig = this.configRepository.get(interaction.guildId);
+      this.permissionService.assertParticipant(interaction.member, guildConfig);
+      const characterName = interaction.fields.getTextInputValue("character_name").trim();
+      const [className] = interaction.fields.getStringSelectValues("class_name");
+      const [affiliation] = interaction.fields.getStringSelectValues("affiliation");
+      const [status] = interaction.fields.getStringSelectValues("status");
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+      const result = await this.attendanceService.markProxy({
+        guildId: interaction.guildId,
+        guildConfig,
+        member: interaction.member,
+        eventId: proxyMatch[1],
+        characterName,
+        className,
+        affiliation,
+        status
+      });
+      const synced = await this.syncBoard(interaction.guildId, result.event.eventId);
+      const suffix = synced ? "" : " Bảng chưa cập nhật; quản trị viên có thể dùng /refresh.";
+      await this.publishSheet();
+      return interaction.editReply({
+        content: `Đã ghi nhận vote phụ **${result.record.characterName}** (${result.record.className} · ${affiliationName(result.record.affiliation)}) — **${result.record.status}** cho sự kiện **${result.event.name}**.${suffix}`,
+        allowedMentions: { parse: [] }
+      });
+    }
+
     const request = this.parseRegistrationCustomId(interaction.customId);
     if (!request) {
       return interaction.reply({
@@ -293,6 +395,29 @@ class DiscordInteractionAdapter {
   }
 
   async handleSelect(interaction) {
+    const removeSelectMatch = /^proxy:remove-select:([0-9a-f-]{36})$/iu.exec(interaction.customId);
+    if (removeSelectMatch) {
+      const guildConfig = this.configRepository.get(interaction.guildId);
+      this.permissionService.assertParticipant(interaction.member, guildConfig);
+      await interaction.deferUpdate();
+      const [proxyUserId] = interaction.values || [];
+      const { event, removed } = await this.attendanceService.removeProxy({
+        guildId: interaction.guildId,
+        guildConfig,
+        member: interaction.member,
+        eventId: removeSelectMatch[1],
+        proxyUserId
+      });
+      const synced = await this.syncBoard(interaction.guildId, event.eventId);
+      const suffix = synced ? "" : " Bảng chưa cập nhật; quản trị viên có thể dùng /refresh.";
+      await this.publishSheet();
+      return interaction.editReply({
+        content: `Đã xóa phiếu vote phụ **${removed.characterName}** khỏi sự kiện **${event.name}**.${suffix}`,
+        components: [],
+        allowedMentions: { parse: [] }
+      });
+    }
+
     return interaction.reply({
       content: "Menu chọn phái cũ đã được thay bằng form đăng ký. Hãy chạy /register.",
       flags: MessageFlags.Ephemeral
@@ -302,6 +427,55 @@ class DiscordInteractionAdapter {
   async handleButton(interaction) {
     if (interaction.customId === "registration:start") {
       return this.showRegistrationModal(interaction);
+    }
+    const proxyStartMatch = /^proxy:start:([0-9a-f-]{36})$/iu.exec(interaction.customId);
+    if (proxyStartMatch) {
+      this.permissionService.assertParticipant(
+        interaction.member,
+        this.configRepository.get(interaction.guildId)
+      );
+      if (typeof this.eventService?.list === "function") {
+        const events = await this.eventService.list(interaction.guildId);
+        const event = events.find(item => item.eventId === proxyStartMatch[1]);
+        if (!event) throw new ApplicationError("Không tìm thấy sự kiện.", "EVENT_NOT_FOUND");
+        if (event.status !== "OPEN") throw new ApplicationError("Sự kiện đã đóng, không thể điểm danh.", "EVENT_CLOSED");
+      }
+      return interaction.showModal(this.createProxyModal(proxyStartMatch[1]));
+    }
+    const proxyRemoveMatch = /^proxy:remove:([0-9a-f-]{36})$/iu.exec(interaction.customId);
+    if (proxyRemoveMatch) {
+      this.permissionService.assertParticipant(
+        interaction.member,
+        this.configRepository.get(interaction.guildId)
+      );
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const { event, records } = await this.attendanceService.listProxyForEvent(
+        interaction.guildId,
+        proxyRemoveMatch[1]
+      );
+      if (!records.length) {
+        return interaction.editReply({
+          content: `Sự kiện **${event.name}** hiện chưa có phiếu vote phụ nào.`,
+          allowedMentions: { parse: [] }
+        });
+      }
+      const capped = records.slice(0, 25);
+      const select = new StringSelectMenuBuilder()
+        .setCustomId(`proxy:remove-select:${event.eventId}`)
+        .setPlaceholder("Chọn tên người cần xóa vote phụ")
+        .setMinValues(1)
+        .setMaxValues(1)
+        .addOptions(capped.map(record => ({
+          label: String(record.characterName || "Không rõ tên").slice(0, 100),
+          value: record.userId,
+          description: `${record.className} · ${affiliationName(record.affiliation)} · ${record.status}`.slice(0, 100)
+        })));
+      const note = records.length > 25 ? "\n*(Đang hiển thị 25 phiếu đầu tiên theo thứ tự A-Z.)*" : "";
+      return interaction.editReply({
+        content: `Chọn tên nhân vật vote phụ cần xóa khỏi sự kiện **${event.name}**:${note}`,
+        components: [new ActionRowBuilder().addComponents(select)],
+        allowedMentions: { parse: [] }
+      });
     }
     const joinMatch = /^event:join:([0-9a-f-]{36})$/iu.exec(interaction.customId);
     if (joinMatch) {

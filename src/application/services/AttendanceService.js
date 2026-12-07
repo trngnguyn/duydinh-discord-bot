@@ -1,3 +1,4 @@
+const { createHash } = require("node:crypto");
 const { ApplicationError } = require("../../domain/errors/ApplicationError");
 const {
   ATTENDANCE_STATUS,
@@ -5,15 +6,35 @@ const {
 } = require("../../domain/constants/attendanceStatus");
 const { AttendanceRecord } = require("../../domain/entities/AttendanceRecord");
 const { affiliationOf } = require("../../domain/constants/affiliation");
+const {
+  validateCharacterName,
+  validateClassName,
+  validateAffiliation
+} = require("../../domain/validation/memberValidation");
+
+function proxyUserIdFor(characterName) {
+  const normalized = String(characterName || "").trim().toLocaleLowerCase("vi");
+  const digest = createHash("sha256").update(normalized).digest("hex").slice(0, 24);
+  return `proxy:${digest}`;
+}
 
 class AttendanceService {
   /** Injects event/member/attendance storage, authorization, queue and clock. */
-  constructor({ attendanceRepository, eventRepository, memberRepository, permissionService, writeQueue, clock = () => new Date() }) {
+  constructor({
+    attendanceRepository,
+    eventRepository,
+    memberRepository,
+    permissionService,
+    writeQueue,
+    classRegistry = null,
+    clock = () => new Date()
+  }) {
     this.attendanceRepository = attendanceRepository;
     this.eventRepository = eventRepository;
     this.memberRepository = memberRepository;
     this.permissionService = permissionService;
     this.writeQueue = writeQueue;
+    this.classRegistry = classRegistry;
     this.clock = clock;
   }
 
@@ -92,6 +113,104 @@ class AttendanceService {
       unique.set(`${eventId}:${member.id}`, record);
       await this.attendanceRepository.saveAll(guildId, [...unique.values()]);
       return { record, event };
+    });
+  }
+
+  /** Creates or updates a proxy attendance record on behalf of someone else for one open event. */
+  async markProxy({ guildId, guildConfig, member, eventId, characterName, className, affiliation, status }) {
+    this.permissionService.assertParticipant(member, guildConfig);
+    const validName = validateCharacterName(characterName);
+    const validClass = this.classRegistry ? validateClassName(className, this.classRegistry) : String(className || "").trim();
+    const validAffiliation = validateAffiliation(affiliation);
+    if (!ATTENDANCE_STATUS_VALUES.includes(status)) {
+      throw new ApplicationError("Trạng thái điểm danh không hợp lệ.", "INVALID_ATTENDANCE_STATUS");
+    }
+
+    return this.writeQueue.run(guildId, async () => {
+      const [events, records] = await Promise.all([
+        this.eventRepository.list(guildId),
+        this.attendanceRepository.list(guildId)
+      ]);
+      const event = events.find(item => item.eventId === eventId);
+      if (!event) throw new ApplicationError("Không tìm thấy sự kiện.", "EVENT_NOT_FOUND");
+      if (event.guildId !== guildId) {
+        throw new ApplicationError("Sự kiện không thuộc máy chủ hiện tại.", "GUILD_MISMATCH");
+      }
+      if (event.status !== "OPEN") throw new ApplicationError("Sự kiện đã đóng, không thể điểm danh.", "EVENT_CLOSED");
+
+      const normalizedTarget = validName.toLocaleLowerCase("vi");
+      const directDuplicate = records.find(
+        item => item.eventId === eventId && !item.isProxy && String(item.characterName || "").trim().toLocaleLowerCase("vi") === normalizedTarget
+      );
+      if (directDuplicate) {
+        throw new ApplicationError(`Nhân vật **${validName}** đã tự điểm danh trong sự kiện này rồi.`, "DUPLICATE_CHARACTER_VOTE");
+      }
+
+      const proxyId = proxyUserIdFor(validName);
+      const submitter = member.user?.tag || member.user?.username || member.id;
+      const record = new AttendanceRecord({
+        eventId,
+        userId: proxyId,
+        discordUsername: `Vote phụ (${submitter})`,
+        characterName: validName,
+        className: validClass,
+        affiliation: validAffiliation,
+        status,
+        updatedAt: this.clock().toISOString(),
+        isProxy: true,
+        submittedBy: member.id
+      });
+      const unique = new Map();
+      for (const item of records) {
+        if (item.eventId && item.userId) unique.set(`${item.eventId}:${item.userId}`, item);
+      }
+      unique.set(`${eventId}:${proxyId}`, record);
+      await this.attendanceRepository.saveAll(guildId, [...unique.values()]);
+      return { record, event };
+    });
+  }
+
+  /** Lists proxy attendance records for an open event. */
+  async listProxyForEvent(guildId, eventId) {
+    const [events, records] = await Promise.all([
+      this.eventRepository.list(guildId),
+      this.attendanceRepository.list(guildId)
+    ]);
+    const event = events.find(item => item.eventId === eventId);
+    if (!event) throw new ApplicationError("Không tìm thấy sự kiện.", "EVENT_NOT_FOUND");
+    if (event.guildId !== guildId) {
+      throw new ApplicationError("Sự kiện không thuộc máy chủ hiện tại.", "GUILD_MISMATCH");
+    }
+    if (event.status !== "OPEN") throw new ApplicationError("Sự kiện đã đóng, không thể sửa vote phụ.", "EVENT_CLOSED");
+    const proxyRecords = records
+      .filter(item => item.eventId === eventId && item.isProxy)
+      .sort((left, right) => String(left.characterName || "").localeCompare(String(right.characterName || ""), "vi"));
+    return { event, records: proxyRecords };
+  }
+
+  /** Removes one proxy attendance record from an open event. */
+  async removeProxy({ guildId, guildConfig, member, eventId, proxyUserId }) {
+    this.permissionService.assertParticipant(member, guildConfig);
+    return this.writeQueue.run(guildId, async () => {
+      const [events, records] = await Promise.all([
+        this.eventRepository.list(guildId),
+        this.attendanceRepository.list(guildId)
+      ]);
+      const event = events.find(item => item.eventId === eventId);
+      if (!event) throw new ApplicationError("Không tìm thấy sự kiện.", "EVENT_NOT_FOUND");
+      if (event.guildId !== guildId) {
+        throw new ApplicationError("Sự kiện không thuộc máy chủ hiện tại.", "GUILD_MISMATCH");
+      }
+      if (event.status !== "OPEN") throw new ApplicationError("Sự kiện đã đóng, không thể xóa vote phụ.", "EVENT_CLOSED");
+      const targetIndex = records.findIndex(
+        item => item.eventId === eventId && item.userId === proxyUserId && item.isProxy
+      );
+      if (targetIndex < 0) {
+        throw new ApplicationError("Không tìm thấy phiếu vote phụ này trong sự kiện.", "PROXY_VOTE_NOT_FOUND");
+      }
+      const [removed] = records.splice(targetIndex, 1);
+      await this.attendanceRepository.saveAll(guildId, records);
+      return { event, removed };
     });
   }
 

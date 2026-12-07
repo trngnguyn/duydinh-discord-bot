@@ -54,7 +54,7 @@ function createApplication() {
     eventRepository, attendanceRepository, lineupRepository, permissionService, writeQueue
   });
   const attendanceService = new AttendanceService({
-    attendanceRepository, eventRepository, memberRepository, permissionService, writeQueue
+    attendanceRepository, eventRepository, memberRepository, permissionService, writeQueue, classRegistry
   });
   const embedBuilder = new AttendanceEmbedBuilder({ classRegistry });
   const discordMessageService = new DiscordMessageService({

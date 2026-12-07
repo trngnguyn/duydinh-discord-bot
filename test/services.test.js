@@ -59,7 +59,7 @@ function createHarness() {
     eventRepository, attendanceRepository, permissionService, writeQueue
   });
   const attendanceService = new AttendanceService({
-    attendanceRepository, eventRepository, memberRepository, permissionService, writeQueue
+    attendanceRepository, eventRepository, memberRepository, permissionService, writeQueue, classRegistry
   });
   return {
     state, member, admin, permissionService, classRegistry,
@@ -512,17 +512,19 @@ test("attendance board includes each class, attendance controls and registration
   });
   assert.equal(payload.embeds[0].data.fields.length, classRegistry.list().length);
   assert.match(payload.embeds[0].data.description, /Đăng ký sự kiện:\*\* 1 \/ 2/u);
-  assert.match(payload.embeds[0].data.description, /Revenant:\*\* 1 · \*\*Khách Scrim:\*\* 0/u);
+  assert.match(payload.embeds[0].data.description, /🛡️ \*\*Revenant:\*\* 1 · \*\*Khách Scrim:\*\* 0/u);
   assert.match(payload.embeds[0].data.description, /Chưa đăng ký sự kiện:\*\* 1/u);
   const classField = payload.embeds[0].data.fields.find(field => String(field.name).includes("Thiết Y"));
-  assert.match(classField.value, /Nhân vật/u);
+  assert.match(classField.value, /⌛ 🛡️ Nhân vật/u);
   assert.doesNotMatch(classField.value, /Khách/u);
   assert.match(payload.embeds[1].data.description, /Chưa xác nhận: 1/u);
   assert.match(payload.embeds[1].data.description, /Chưa đăng ký: 1/u);
   assert.equal(payload.components.length, 2);
   assert.equal(payload.components[0].components.length, 3);
-  assert.equal(payload.components[1].components.length, 1);
+  assert.equal(payload.components[1].components.length, 3);
   assert.equal(payload.components[1].components[0].data.custom_id, "registration:start");
+  assert.equal(payload.components[1].components[1].data.custom_id, "proxy:start:4bc8f8ba-a027-4e8f-b169-97ccad6b3fc8");
+  assert.equal(payload.components[1].components[2].data.custom_id, "proxy:remove:4bc8f8ba-a027-4e8f-b169-97ccad6b3fc8");
 });
 
 test("attendance board lists every registered member in a class", () => {
@@ -632,9 +634,145 @@ test("event-votes returns a complete vote board embed payload for a closed event
 
   assert.equal(replyPayload.embeds.length, 2);
   assert.equal(replyPayload.embeds[0].data.title, "Bang chiến");
-  assert.match(replyPayload.embeds[0].data.description, /Revenant:\*\* 1 · \*\*Khách Scrim:\*\* 0/u);
+  assert.match(replyPayload.embeds[0].data.description, /🛡️ \*\*Revenant:\*\* 1 · \*\*Khách Scrim:\*\* 0/u);
   assert.match(replyPayload.embeds[0].data.description, /Trạng thái sự kiện:\*\* ĐÃ ĐÓNG/u);
   const classField = replyPayload.embeds[0].data.fields.find(field => String(field.name).includes("Toái Mộng"));
-  assert.match(classField.value, /✅ An/u);
+  assert.match(classField.value, /✅ 🛡️ An/u);
   assert.match(replyPayload.embeds[1].data.description, /✅ Có mặt: 1/u);
+});
+
+test("proxy vote flow supports adding, displaying guild/guest markers, updating, and removing by selection", async () => {
+  const h = createHarness();
+  const guildConfig = { roleIds: ["players"], adminRoleId: "admins" };
+  await h.registrationService.register({
+    guildId: "guild", guildConfig, member: h.member,
+    characterName: "An", className: "Toái Mộng", affiliation: "guild"
+  });
+  const event = await h.eventService.create({
+    guildId: "guild", guildConfig, member: h.admin,
+    name: "Scrim Tối", scheduledAt: "20:00", dkp: "10", channelId: "channel"
+  });
+  await h.attendanceService.mark({
+    guildId: "guild", guildConfig, member: h.member,
+    eventId: event.eventId, status: ATTENDANCE_STATUS.PRESENT
+  });
+
+  let syncedCount = 0;
+  const adapter = new DiscordInteractionAdapter({
+    client: { on() {} },
+    configRepository: { get: () => guildConfig },
+    classRegistry: h.classRegistry,
+    permissionService: h.permissionService,
+    registrationService: h.registrationService,
+    eventService: h.eventService,
+    attendanceService: h.attendanceService,
+    discordMessageService: { async syncEvent() { syncedCount += 1; } }
+  });
+
+  // 1. Clicking Vote Phụ opens modal with 4 components
+  let shownModal = null;
+  await adapter.handle({
+    inGuild: () => true,
+    isAutocomplete: () => false,
+    isChatInputCommand: () => false,
+    isModalSubmit: () => false,
+    isStringSelectMenu: () => false,
+    isButton: () => true,
+    customId: `proxy:start:${event.eventId}`,
+    guildId: "guild",
+    member: h.member,
+    async showModal(modal) { shownModal = modal.toJSON(); }
+  });
+  assert.equal(shownModal.custom_id, `proxy:submit:${event.eventId}`);
+  assert.equal(shownModal.components.filter(c => c.type === 18).length, 4);
+
+  // 2. Submitting modal adds proxy guest without touching caller's vote or member list
+  let modalReply = null;
+  await adapter.handle({
+    inGuild: () => true,
+    isAutocomplete: () => false,
+    isChatInputCommand: () => false,
+    isModalSubmit: () => true,
+    customId: `proxy:submit:${event.eventId}`,
+    guildId: "guild",
+    member: h.member,
+    fields: {
+      getTextInputValue: id => (id === "character_name" ? "Khách A" : ""),
+      getStringSelectValues: id => ({
+        class_name: ["Tố Vấn"],
+        affiliation: ["guest"],
+        status: [ATTENDANCE_STATUS.LATE]
+      }[id])
+    },
+    async deferReply() {},
+    async editReply(payload) { modalReply = payload; }
+  });
+  assert.match(modalReply.content, /Khách A/);
+  assert.equal(syncedCount, 1);
+  assert.equal(h.state.members.length, 1);
+  assert.equal(h.state.attendance.length, 2);
+
+  // Also add a proxy guild member
+  await h.attendanceService.markProxy({
+    guildId: "guild", guildConfig, member: h.member, eventId: event.eventId,
+    characterName: "Bang B", className: "Thiết Y", affiliation: "guild", status: ATTENDANCE_STATUS.PRESENT
+  });
+
+  // Duplicate direct voter name is rejected
+  await assert.rejects(
+    h.attendanceService.markProxy({
+      guildId: "guild", guildConfig, member: h.member, eventId: event.eventId,
+      characterName: "An", className: "Toái Mộng", affiliation: "guild", status: ATTENDANCE_STATUS.PRESENT
+    }),
+    error => error.code === "DUPLICATE_CHARACTER_VOTE"
+  );
+
+  // Embed builder renders both guild icon and guest label cleanly
+  const board = new AttendanceEmbedBuilder({ classRegistry: h.classRegistry }).build({
+    event,
+    members: h.state.members,
+    attendanceRecords: h.state.attendance
+  });
+  assert.match(board.embeds[0].data.description, /Đăng ký sự kiện:\*\* 1 \/ 1 người \(\+2 vote phụ\)/u);
+  assert.match(board.embeds[0].data.description, /🛡️ \*\*Revenant:\*\* 2 · \*\*Khách Scrim:\*\* 1/u);
+  assert.match(board.embeds[0].data.fields.find(f => f.name.includes("Tố Vấn")).value, /⏰ Khách A · Khách/u);
+  assert.match(board.embeds[0].data.fields.find(f => f.name.includes("Thiết Y")).value, /✅ 🛡️ Bang B/u);
+
+  // 3. Clicking Xóa Vote Phụ shows select menu of proxy-voted names
+  let removePrompt = null;
+  await adapter.handle({
+    inGuild: () => true,
+    isAutocomplete: () => false,
+    isChatInputCommand: () => false,
+    isModalSubmit: () => false,
+    isStringSelectMenu: () => false,
+    isButton: () => true,
+    customId: `proxy:remove:${event.eventId}`,
+    guildId: "guild",
+    member: h.member,
+    async deferReply() {},
+    async editReply(payload) { removePrompt = payload; }
+  });
+  const selectData = removePrompt.components[0].components[0].toJSON();
+  assert.equal(selectData.custom_id, `proxy:remove-select:${event.eventId}`);
+  assert.deepEqual(selectData.options.map(o => o.label), ["Bang B", "Khách A"]);
+
+  // 4. Selecting one name removes only that proxy vote
+  const khachOption = selectData.options.find(o => o.label === "Khách A");
+  let removeResult = null;
+  await adapter.handle({
+    inGuild: () => true,
+    isAutocomplete: () => false,
+    isChatInputCommand: () => false,
+    isModalSubmit: () => false,
+    isStringSelectMenu: () => true,
+    customId: `proxy:remove-select:${event.eventId}`,
+    guildId: "guild",
+    member: h.member,
+    values: [khachOption.value],
+    async deferUpdate() {},
+    async editReply(payload) { removeResult = payload; }
+  });
+  assert.match(removeResult.content, /Đã xóa phiếu vote phụ \*\*Khách A\*\*/);
+  assert.deepEqual(h.state.attendance.map(r => r.characterName), ["An", "Bang B"]);
 });

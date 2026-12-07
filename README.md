@@ -11,7 +11,7 @@ Bot Node.js 22+ dùng discord.js v14 để đăng ký nhân vật, tạo sự ki
 - `/setup` chọn một hoặc nhiều role thành viên (`role`, `role_2`..`role_5`, kèm `mode` thay thế/thêm/gỡ), kênh đăng bảng và role quản trị riêng cho guild.
 - `/event-create` mở thêm sự kiện dù đã có sự kiện khác đang mở. `/event-edit` và `/event-close` chỉ áp dụng cho sự kiện đang mở. `/event-delete` yêu cầu nhập đúng tên sự kiện. `/event-votes` xem bảng phiếu hoàn chỉnh của một sự kiện đã đóng. `/refresh` khôi phục các bảng đang mở.
 - `/register` hoặc nút **Nhân vật** mở một form gồm tên, phái, và lựa chọn Revenant hoặc Khách Scrim. Hồ sơ được giữ theo server và có thể cập nhật lại.
-- Với từng sự kiện, chọn ✅ Có mặt, ⏰ Đến muộn hoặc ❌ Vắng mặt để điểm danh.
+- Với từng sự kiện, chọn ✅ Có mặt, ⏰ Đến muộn hoặc ❌ Vắng mặt để điểm danh. Dùng nút **➕ Vote Phụ** để điểm danh hộ người khác (chọn tên, phái, Revenant/Khách Scrim, trạng thái) và **🗑️ Xóa Vote Phụ** để gỡ phiếu vote phụ khi cần. Thành viên Revenant hiển thị icon 🛡️, khách scrim có nhãn `· Khách`.
 - Sự kiện mới không kế thừa người tham gia hay vote từ sự kiện cũ. Người đã tạo hồ sơ vẫn cần đăng ký tham gia lại ở từng sự kiện.
 - Bảng tách riêng số người **Chưa xác nhận** (đã đăng ký sự kiện nhưng chưa chọn trạng thái) và **Chưa đăng ký** sự kiện. Danh sách theo phái chỉ hiển thị người đã đăng ký sự kiện đó.
 - `/member-info` tra hồ sơ; `/help` hiển thị hướng dẫn.
@@ -100,7 +100,7 @@ Trong từng server, người có quyền Manage Server/Administrator:
 1. Chạy `/setup`, chọn một hoặc nhiều role thành viên (`role` và `role_2`..`role_5`) và kênh đăng bảng; có thể dùng `mode` (`add` / `remove`) để thêm hoặc bớt role sau này. Có thể chọn thêm `admin_role`; nếu không chọn, người có quyền Manage Server/Administrator vẫn quản trị được bot.
 2. Chạy `/event-create` ngay trong kênh cần đăng bảng (ví dụ scrim hoặc bang-chiến) và nhập tên, thời gian, DKP/ghi chú. Bảng được gửi vào kênh đang gọi lệnh. Trường `time` nhận nội dung hiển thị, ví dụ `2:24 AM 22/10/2026` hoặc `14:24 22/10/2026`; bot giữ nguyên cách viết bạn nhập.
 3. Người chơi có role đã cấu hình dùng `/register` hoặc nút **Nhân vật** để tạo hồ sơ một lần. Form hỏi tên, phái, và Revenant hoặc Khách Scrim.
-4. Trên bảng sự kiện, chọn Có mặt, Đến muộn hoặc Vắng mặt. Nếu chưa có hồ sơ, bot mở form đăng ký rồi ghi luôn trạng thái đó. Người chưa bấm gì được đếm là **Chưa đăng ký**.
+4. Trên bảng sự kiện, chọn Có mặt, Đến muộn hoặc Vắng mặt. Nếu chưa có hồ sơ, bot mở form đăng ký rồi ghi luôn trạng thái đó. Người chưa bấm gì được đếm là **Chưa đăng ký**. Thành viên có role vote có thể bấm **➕ Vote Phụ** để nhập hộ từng người (tên, phái, Revenant/Khách Scrim, trạng thái) hoặc **🗑️ Xóa Vote Phụ** để chọn tên và xóa.
 5. Dùng `/event-edit`, `/event-close` hoặc `/event-delete` và nhập đúng tên sự kiện. Đóng giữ lịch sử. Xóa gỡ sự kiện, phiếu và bảng Discord. `/refresh` làm mới mọi bảng đang mở.
 6. Khi `.env` có `GOOGLE_SHEET_ID` và `GOOGLE_SERVICE_ACCOUNT_FILE`, bot tự ghi lại hai trang **Chi tiết** và **Thống kê** trên Google Sheet sau mỗi phiếu hoặc thay đổi sự kiện. File khóa JSON nằm trong `credentials/` và không được đưa lên Git. Sheet cần được chia sẻ cho email service account với quyền Người chỉnh sửa; thành viên chỉ cần quyền Người xem.
 
