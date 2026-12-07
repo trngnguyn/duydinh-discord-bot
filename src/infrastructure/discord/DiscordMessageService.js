@@ -43,9 +43,13 @@ class DiscordMessageService {
 
     if (!message) {
       const recent = await channel.messages.fetch({ limit: 50 });
+      const shortEventId = String(eventId || "").slice(0, 8);
       message = recent.find(candidate =>
         candidate.author.id === this.client.user.id &&
-        candidate.embeds.some(embed => embed.footer?.text?.includes(`EventID ${eventId}`))
+        candidate.embeds.some(embed => {
+          const footer = embed.footer?.text || "";
+          return footer.includes(`EventID ${eventId}`) || (shortEventId && footer.includes(`ID ${shortEventId}`));
+        })
       ) || null;
     }
 

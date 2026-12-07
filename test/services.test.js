@@ -510,21 +510,49 @@ test("attendance board includes each class, attendance controls and registration
       { userId: "u1", status: ATTENDANCE_STATUS.PENDING }
     ]
   });
+  assert.equal(payload.embeds.length, 1);
   assert.equal(payload.embeds[0].data.fields.length, classRegistry.list().length);
   assert.match(payload.embeds[0].data.description, /Đăng ký sự kiện:\*\* 1 \/ 2/u);
   assert.match(payload.embeds[0].data.description, /<:revenant:1579377912505831548> \*\*Revenant:\*\* 1 · 👤 \*\*Khách Scrim:\*\* 0/u);
-  assert.match(payload.embeds[0].data.description, /Chưa đăng ký sự kiện:\*\* 1/u);
-  const classField = payload.embeds[0].data.fields.find(field => String(field.name).includes("Thiết Y"));
+  assert.doesNotMatch(payload.embeds[0].data.description, /Chưa đăng ký sự kiện/u);
+  assert.match(payload.embeds[0].data.fields[0].name, /Thiết Y · 1/u);
+  const classField = payload.embeds[0].data.fields[0];
   assert.match(classField.value, /⌛ <:revenant:1579377912505831548> Nhân vật/u);
   assert.doesNotMatch(classField.value, /Khách/u);
-  assert.match(payload.embeds[1].data.description, /Chưa xác nhận: 1/u);
-  assert.match(payload.embeds[1].data.description, /Chưa đăng ký: 1/u);
+  assert.match(payload.embeds[0].data.footer.text, /Chưa xác nhận: 1 · Chưa đăng ký: 1 · ID 4bc8f8ba$/u);
   assert.equal(payload.components.length, 2);
   assert.equal(payload.components[0].components.length, 3);
   assert.equal(payload.components[1].components.length, 3);
   assert.equal(payload.components[1].components[0].data.custom_id, "registration:start");
   assert.equal(payload.components[1].components[1].data.custom_id, "proxy:start:4bc8f8ba-a027-4e8f-b169-97ccad6b3fc8");
   assert.equal(payload.components[1].components[2].data.custom_id, "proxy:remove:4bc8f8ba-a027-4e8f-b169-97ccad6b3fc8");
+});
+
+test("attendance board sorts class fields descending by registered count", () => {
+  const builder = new AttendanceEmbedBuilder({ classRegistry: new ClassRegistry() });
+  const members = [
+    { userId: "u1", characterName: "A1", className: "Long Ngâm" },
+    { userId: "u2", characterName: "A2", className: "Long Ngâm" },
+    { userId: "u3", characterName: "A3", className: "Long Ngâm" },
+    { userId: "u4", characterName: "B1", className: "Tố Vấn" },
+    { userId: "u5", characterName: "B2", className: "Tố Vấn" },
+    { userId: "u6", characterName: "C1", className: "Toái Mộng" }
+  ];
+  const payload = builder.build({
+    event: {
+      eventId: "4bc8f8ba-a027-4e8f-b169-97ccad6b3fc8",
+      name: "Raid",
+      scheduledAt: "20:00",
+      dkp: "10",
+      status: "OPEN"
+    },
+    members,
+    attendanceRecords: members.map(member => ({ userId: member.userId, status: ATTENDANCE_STATUS.PRESENT }))
+  });
+  assert.deepEqual(
+    payload.embeds[0].data.fields.slice(0, 4).map(field => field.name.replace(/^<[^>]+>\s*/u, "")),
+    ["Long Ngâm · 3", "Tố Vấn · 2", "Toái Mộng · 1", "Thiết Y · 0"]
+  );
 });
 
 test("attendance board lists every registered member in a class", () => {
@@ -561,7 +589,7 @@ test("Discord message service recovers a persisted event board without sending a
   const priorMessage = {
     id: "existing-message",
     author: { id: "bot-user" },
-    embeds: [{ footer: { text: `EventID ${eventId}` } }],
+    embeds: [{ footer: { text: `✅ Có mặt: 0 · ID ${eventId.slice(0, 8)}` } }],
     async edit() { edited = true; }
   };
   const channel = {
@@ -632,13 +660,13 @@ test("event-votes returns a complete vote board embed payload for a closed event
     async editReply(payload) { replyPayload = payload; }
   });
 
-  assert.equal(replyPayload.embeds.length, 2);
+  assert.equal(replyPayload.embeds.length, 1);
   assert.equal(replyPayload.embeds[0].data.title, "Bang chiến");
   assert.match(replyPayload.embeds[0].data.description, /<:revenant:1579377912505831548> \*\*Revenant:\*\* 1 · 👤 \*\*Khách Scrim:\*\* 0/u);
   assert.match(replyPayload.embeds[0].data.description, /Trạng thái sự kiện:\*\* ĐÃ ĐÓNG/u);
   const classField = replyPayload.embeds[0].data.fields.find(field => String(field.name).includes("Toái Mộng"));
   assert.match(classField.value, /✅ <:revenant:1579377912505831548> An/u);
-  assert.match(replyPayload.embeds[1].data.description, /✅ Có mặt: 1/u);
+  assert.match(replyPayload.embeds[0].data.footer.text, /✅ Có mặt: 1/u);
 });
 
 test("proxy vote flow supports adding, displaying guild/guest markers, updating, and removing by selection", async () => {

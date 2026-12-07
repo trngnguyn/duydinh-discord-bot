@@ -64,15 +64,23 @@ class AttendanceEmbedBuilder {
         `**DKP / Ghi chú:** ${this.safeText(event.dkp || "—", 100)}`,
         `**Đăng ký sự kiện:** ${registeredMembers.length} / ${members.length} người${proxyEntries.length ? ` (+${proxyEntries.length} vote phụ)` : ""}`,
         `${affiliationEmoji("guild")} **${affiliationName("guild")}:** ${participants.filter(member => this.affiliationCode(member, records) === "guild").length} · ${affiliationEmoji("guest")} **Khách Scrim:** ${participants.filter(member => this.affiliationCode(member, records) === "guest").length}`,
-        `**Chưa đăng ký sự kiện:** ${unregisteredCount} người`,
         `**Trạng thái sự kiện:** ${event.status === "OPEN" ? "ĐANG MỞ" : "ĐÃ ĐÓNG"}`
       ].join("\n"))
       .setTimestamp(new Date());
 
-    for (const classInfo of this.classRegistry.list()) {
-      const roster = participants
+    const classRosters = this.classRegistry.list().map(classInfo => ({
+      classInfo,
+      roster: participants
         .filter(member => member.className === classInfo.name)
-        .sort((a, b) => a.characterName.localeCompare(b.characterName, "vi"));
+        .sort((a, b) => a.characterName.localeCompare(b.characterName, "vi"))
+    }));
+    classRosters.sort((left, right) => {
+      const byCount = right.roster.length - left.roster.length;
+      if (byCount !== 0) return byCount;
+      return (left.classInfo.order ?? 0) - (right.classInfo.order ?? 0);
+    });
+
+    for (const { classInfo, roster } of classRosters) {
       const lines = roster.map(member => {
         const status = records.get(member.userId)?.status || ATTENDANCE_STATUS.PENDING;
         const code = this.affiliationCode(member, records);
@@ -104,18 +112,13 @@ class AttendanceEmbedBuilder {
       const count = participants.filter(member => records.get(member.userId)?.status === status).length;
       return `${ATTENDANCE_STATUS_ICONS[status]} ${status}: ${count}`;
     });
-    embed.setFooter({ text: `${totals.join(" · ")} · EventID ${event.eventId}`.slice(0, 2048) });
-
-    const counts = Object.fromEntries(BUTTON_STATUSES.map(({ status }) => [
-      status,
-      participants.filter(member => records.get(member.userId)?.status === status).length
-    ]));
-    const summary = new EmbedBuilder()
-      .setColor(0x2B2D31)
-      .setDescription(`${BUTTON_STATUSES.map(({ status, label }) => `${ATTENDANCE_STATUS_ICONS[status]} ${label}: ${counts[status]}`).join(" · ")} · ${ATTENDANCE_STATUS_ICONS[ATTENDANCE_STATUS.PENDING]} Chưa xác nhận: ${participants.filter(member => records.get(member.userId)?.status === ATTENDANCE_STATUS.PENDING).length} · Chưa đăng ký: ${unregisteredCount}`);
+    const shortEventId = String(event.eventId || "").slice(0, 8);
+    embed.setFooter({
+      text: `${totals.join(" · ")} · Chưa đăng ký: ${unregisteredCount} · ID ${shortEventId}`.slice(0, 2048)
+    });
 
     return {
-      embeds: [embed, summary],
+      embeds: [embed],
       components: [
         new ActionRowBuilder().addComponents(
           ...BUTTON_STATUSES.map(({ code, label, emoji, style }) =>
