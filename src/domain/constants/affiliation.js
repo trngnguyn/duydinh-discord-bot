@@ -1,6 +1,6 @@
 const AFFILIATIONS = Object.freeze([
-  Object.freeze({ code: "guild", name: "Revenant" }),
-  Object.freeze({ code: "guest", name: "Khách Scrim" })
+  Object.freeze({ code: "guild", name: "Revenant", emoji: "<:revenant:1579377912505831548>" }),
+  Object.freeze({ code: "guest", name: "Khách Scrim", emoji: "👤" })
 ]);
 
 const DEFAULT_AFFILIATION = "guild";
@@ -16,4 +16,9 @@ function affiliationName(code) {
   return AFFILIATIONS.find(item => item.code === affiliationOf({ affiliation: code })).name;
 }
 
-module.exports = { AFFILIATIONS, DEFAULT_AFFILIATION, affiliationOf, affiliationName };
+/** Returns the emoji marker for the affiliation. */
+function affiliationEmoji(code) {
+  return AFFILIATIONS.find(item => item.code === affiliationOf({ affiliation: code })).emoji;
+}
+
+module.exports = { AFFILIATIONS, DEFAULT_AFFILIATION, affiliationOf, affiliationName, affiliationEmoji };

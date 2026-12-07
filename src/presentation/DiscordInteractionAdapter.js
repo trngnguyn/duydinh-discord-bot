@@ -10,7 +10,7 @@ const {
   Events
 } = require("discord.js");
 const { AttendanceEmbedBuilder, BUTTON_STATUSES } = require("./builders/AttendanceEmbedBuilder");
-const { AFFILIATIONS, affiliationName, affiliationOf } = require("../domain/constants/affiliation");
+const { AFFILIATIONS, affiliationEmoji, affiliationName, affiliationOf } = require("../domain/constants/affiliation");
 const { ApplicationError } = require("../domain/errors/ApplicationError");
 
 class DiscordInteractionAdapter {
@@ -189,6 +189,7 @@ class DiscordInteractionAdapter {
       .addOptions(AFFILIATIONS.map(item => ({
         label: item.name,
         value: item.code,
+        emoji: item.emoji,
         description: item.code === "guild" ? "Người trong bang" : "Khách tham gia scrim",
         default: savedAffiliation === item.code
       })));
@@ -245,6 +246,7 @@ class DiscordInteractionAdapter {
       .addOptions(AFFILIATIONS.map(item => ({
         label: item.name,
         value: item.code,
+        emoji: item.emoji,
         description: item.code === "guild" ? "Người trong bang" : "Khách tham gia scrim"
       })));
 
@@ -468,6 +470,7 @@ class DiscordInteractionAdapter {
         .addOptions(capped.map(record => ({
           label: String(record.characterName || "Không rõ tên").slice(0, 100),
           value: record.userId,
+          emoji: affiliationEmoji(record.affiliation),
           description: `${record.className} · ${affiliationName(record.affiliation)} · ${record.status}`.slice(0, 100)
         })));
       const note = records.length > 25 ? "\n*(Đang hiển thị 25 phiếu đầu tiên theo thứ tự A-Z.)*" : "";

@@ -512,10 +512,10 @@ test("attendance board includes each class, attendance controls and registration
   });
   assert.equal(payload.embeds[0].data.fields.length, classRegistry.list().length);
   assert.match(payload.embeds[0].data.description, /Đăng ký sự kiện:\*\* 1 \/ 2/u);
-  assert.match(payload.embeds[0].data.description, /🛡️ \*\*Revenant:\*\* 1 · \*\*Khách Scrim:\*\* 0/u);
+  assert.match(payload.embeds[0].data.description, /<:revenant:1579377912505831548> \*\*Revenant:\*\* 1 · 👤 \*\*Khách Scrim:\*\* 0/u);
   assert.match(payload.embeds[0].data.description, /Chưa đăng ký sự kiện:\*\* 1/u);
   const classField = payload.embeds[0].data.fields.find(field => String(field.name).includes("Thiết Y"));
-  assert.match(classField.value, /⌛ 🛡️ Nhân vật/u);
+  assert.match(classField.value, /⌛ <:revenant:1579377912505831548> Nhân vật/u);
   assert.doesNotMatch(classField.value, /Khách/u);
   assert.match(payload.embeds[1].data.description, /Chưa xác nhận: 1/u);
   assert.match(payload.embeds[1].data.description, /Chưa đăng ký: 1/u);
@@ -634,10 +634,10 @@ test("event-votes returns a complete vote board embed payload for a closed event
 
   assert.equal(replyPayload.embeds.length, 2);
   assert.equal(replyPayload.embeds[0].data.title, "Bang chiến");
-  assert.match(replyPayload.embeds[0].data.description, /🛡️ \*\*Revenant:\*\* 1 · \*\*Khách Scrim:\*\* 0/u);
+  assert.match(replyPayload.embeds[0].data.description, /<:revenant:1579377912505831548> \*\*Revenant:\*\* 1 · 👤 \*\*Khách Scrim:\*\* 0/u);
   assert.match(replyPayload.embeds[0].data.description, /Trạng thái sự kiện:\*\* ĐÃ ĐÓNG/u);
   const classField = replyPayload.embeds[0].data.fields.find(field => String(field.name).includes("Toái Mộng"));
-  assert.match(classField.value, /✅ 🛡️ An/u);
+  assert.match(classField.value, /✅ <:revenant:1579377912505831548> An/u);
   assert.match(replyPayload.embeds[1].data.description, /✅ Có mặt: 1/u);
 });
 
@@ -734,9 +734,9 @@ test("proxy vote flow supports adding, displaying guild/guest markers, updating,
     attendanceRecords: h.state.attendance
   });
   assert.match(board.embeds[0].data.description, /Đăng ký sự kiện:\*\* 1 \/ 1 người \(\+2 vote phụ\)/u);
-  assert.match(board.embeds[0].data.description, /🛡️ \*\*Revenant:\*\* 2 · \*\*Khách Scrim:\*\* 1/u);
-  assert.match(board.embeds[0].data.fields.find(f => f.name.includes("Tố Vấn")).value, /⏰ Khách A · Khách/u);
-  assert.match(board.embeds[0].data.fields.find(f => f.name.includes("Thiết Y")).value, /✅ 🛡️ Bang B/u);
+  assert.match(board.embeds[0].data.description, /<:revenant:1579377912505831548> \*\*Revenant:\*\* 2 · 👤 \*\*Khách Scrim:\*\* 1/u);
+  assert.match(board.embeds[0].data.fields.find(f => f.name.includes("Tố Vấn")).value, /⏰ 👤 Khách A · Khách/u);
+  assert.match(board.embeds[0].data.fields.find(f => f.name.includes("Thiết Y")).value, /✅ <:revenant:1579377912505831548> Bang B/u);
 
   // 3. Clicking Xóa Vote Phụ shows select menu of proxy-voted names
   let removePrompt = null;

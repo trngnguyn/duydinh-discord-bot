@@ -5,7 +5,7 @@ const {
   EmbedBuilder
 } = require("discord.js");
 const { ATTENDANCE_STATUS, ATTENDANCE_STATUS_ICONS } = require("../../domain/constants/attendanceStatus");
-const { affiliationName, affiliationOf } = require("../../domain/constants/affiliation");
+const { affiliationEmoji, affiliationName, affiliationOf } = require("../../domain/constants/affiliation");
 
 const BUTTON_STATUSES = Object.freeze([
   { code: "present", label: "Có mặt", emoji: "✅", style: ButtonStyle.Success, status: ATTENDANCE_STATUS.PRESENT },
@@ -63,7 +63,7 @@ class AttendanceEmbedBuilder {
         `**Thời gian:** ${this.safeText(event.scheduledAt, 100)}`,
         `**DKP / Ghi chú:** ${this.safeText(event.dkp || "—", 100)}`,
         `**Đăng ký sự kiện:** ${registeredMembers.length} / ${members.length} người${proxyEntries.length ? ` (+${proxyEntries.length} vote phụ)` : ""}`,
-        `🛡️ **${affiliationName("guild")}:** ${participants.filter(member => this.affiliationCode(member, records) === "guild").length} · **Khách Scrim:** ${participants.filter(member => this.affiliationCode(member, records) === "guest").length}`,
+        `${affiliationEmoji("guild")} **${affiliationName("guild")}:** ${participants.filter(member => this.affiliationCode(member, records) === "guild").length} · ${affiliationEmoji("guest")} **Khách Scrim:** ${participants.filter(member => this.affiliationCode(member, records) === "guest").length}`,
         `**Chưa đăng ký sự kiện:** ${unregisteredCount} người`,
         `**Trạng thái sự kiện:** ${event.status === "OPEN" ? "ĐANG MỞ" : "ĐÃ ĐÓNG"}`
       ].join("\n"))
@@ -75,10 +75,11 @@ class AttendanceEmbedBuilder {
         .sort((a, b) => a.characterName.localeCompare(b.characterName, "vi"));
       const lines = roster.map(member => {
         const status = records.get(member.userId)?.status || ATTENDANCE_STATUS.PENDING;
-        const isGuest = this.affiliationCode(member, records) === "guest";
-        const affiliationIcon = isGuest ? "" : "🛡️ ";
+        const code = this.affiliationCode(member, records);
+        const isGuest = code === "guest";
+        const affiliationIcon = affiliationEmoji(code);
         const guest = isGuest ? " · Khách" : "";
-        return `${ATTENDANCE_STATUS_ICONS[status] || ATTENDANCE_STATUS_ICONS[ATTENDANCE_STATUS.PENDING]} ${affiliationIcon}${this.safeText(member.characterName, 80)}${guest}`;
+        return `${ATTENDANCE_STATUS_ICONS[status] || ATTENDANCE_STATUS_ICONS[ATTENDANCE_STATUS.PENDING]} ${affiliationIcon} ${this.safeText(member.characterName, 80)}${guest}`;
       });
       const chunks = chunkLines(lines);
       if (!chunks.length) {

@@ -11,7 +11,7 @@ Bot Node.js 22+ dùng discord.js v14 để đăng ký nhân vật, tạo sự ki
 - `/setup` chọn một hoặc nhiều role thành viên (`role`, `role_2`..`role_5`, kèm `mode` thay thế/thêm/gỡ), kênh đăng bảng và role quản trị riêng cho guild.
 - `/event-create` mở thêm sự kiện dù đã có sự kiện khác đang mở. `/event-edit` và `/event-close` chỉ áp dụng cho sự kiện đang mở. `/event-delete` yêu cầu nhập đúng tên sự kiện. `/event-votes` xem bảng phiếu hoàn chỉnh của một sự kiện đã đóng. `/refresh` khôi phục các bảng đang mở.
 - `/register` hoặc nút **Nhân vật** mở một form gồm tên, phái, và lựa chọn Revenant hoặc Khách Scrim. Hồ sơ được giữ theo server và có thể cập nhật lại.
-- Với từng sự kiện, chọn ✅ Có mặt, ⏰ Đến muộn hoặc ❌ Vắng mặt để điểm danh. Dùng nút **➕ Vote Phụ** để điểm danh hộ người khác (chọn tên, phái, Revenant/Khách Scrim, trạng thái) và **🗑️ Xóa Vote Phụ** để gỡ phiếu vote phụ khi cần. Thành viên Revenant hiển thị icon 🛡️, khách scrim có nhãn `· Khách`.
+- Với từng sự kiện, chọn ✅ Có mặt, ⏰ Đến muộn hoặc ❌ Vắng mặt để điểm danh. Dùng nút **➕ Vote Phụ** để điểm danh hộ người khác (chọn tên, phái, Revenant/Khách Scrim, trạng thái) và **🗑️ Xóa Vote Phụ** để gỡ phiếu vote phụ khi cần. Thành viên Revenant hiển thị emoji bang, khách scrim hiển thị 👤 và nhãn `· Khách`.
 - Sự kiện mới không kế thừa người tham gia hay vote từ sự kiện cũ. Người đã tạo hồ sơ vẫn cần đăng ký tham gia lại ở từng sự kiện.
 - Bảng tách riêng số người **Chưa xác nhận** (đã đăng ký sự kiện nhưng chưa chọn trạng thái) và **Chưa đăng ký** sự kiện. Danh sách theo phái chỉ hiển thị người đã đăng ký sự kiện đó.
 - `/member-info` tra hồ sơ; `/help` hiển thị hướng dẫn.
